@@ -1,16 +1,34 @@
 #!/usr/bin/env python3
-"""Generate the 3 a.m. fridge poker scene at /output/entry.png."""
+"""Generate the 3 a.m. fridge poker night scene at /output/entry.png using only Python stdlib."""
 
 import math
 import os
-from PIL import Image, ImageDraw, ImageFilter
+import struct
+import zlib
 
-W, H = 2048, 2048
-OUT_W, OUT_H = 1024, 1024
-OUTLINE = (20, 24, 38)
-OUT_W_THICK = 11
-OUT_W_MED = 8
-OUT_W_THIN = 6
+W, H = 1024, 1024
+OUT_PATH = "/output/entry.png"
+OUTLINE = (14, 18, 30)
+
+
+def clamp_byte(v):
+    if v <= 0:
+        return 0
+    if v >= 255:
+        return 255
+    return int(v)
+
+
+def lerp_color(c1, c2, t):
+    if t <= 0.0:
+        return c1
+    if t >= 1.0:
+        return c2
+    return (
+        int(c1[0] + (c2[0] - c1[0]) * t),
+        int(c1[1] + (c2[1] - c1[1]) * t),
+        int(c1[2] + (c2[2] - c1[2]) * t),
+    )
 
 
 def rot_pt(px, py, cx, cy, angle_deg):
@@ -20,841 +38,808 @@ def rot_pt(px, py, cx, cy, angle_deg):
     return (cx + dx * ca - dy * sa, cy + dx * sa + dy * ca)
 
 
-def lerp_color(c1, c2, t):
-    return tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(len(c1)))
-
-
-def draw_outlined_ellipse(draw, bbox, fill, outline=OUTLINE, width=OUT_W_THICK):
-    draw.ellipse(bbox, fill=fill, outline=outline, width=width)
-
-
-def draw_outlined_round_rect(draw, bbox, radius, fill, outline=OUTLINE, width=OUT_W_THICK):
-    draw.rounded_rectangle(bbox, radius=radius, fill=fill, outline=outline, width=width)
-
-
-def draw_outlined_poly(draw, pts, fill, outline=OUTLINE, width=OUT_W_THICK):
-    draw.polygon(pts, fill=fill)
-    closed = list(pts) + [pts[0]]
-    draw.line(closed, fill=outline, width=width, joint="curve")
-
-
-def draw_z(draw, zx, zy, sz, col=(235, 245, 255), outline_w=11, fill_w=5):
-    pts = [(zx, zy), (zx + sz, zy), (zx, zy + sz * 1.15), (zx + sz, zy + sz * 1.15)]
-    draw.line(pts, fill=OUTLINE, width=outline_w, joint="miter")
-    draw.line(pts, fill=col, width=fill_w, joint="miter")
-
-
-def draw_eye(draw, cx, cy, rx, ry, look_dx=0, look_dy=0, pupil_scale=0.48, lid_top=0.0, lid_color=None):
-    """Draw a bold expressive cartoon eye."""
-    draw.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=(255, 255, 255), outline=OUTLINE, width=OUT_W_MED)
-    prx = max(5, int(rx * pupil_scale))
-    pry = max(5, int(ry * pupil_scale))
-    px = cx + look_dx
-    py = cy + look_dy
-    draw.ellipse((px - prx, py - pry, px + prx, py + pry), fill=OUTLINE)
-    gr = max(3, int(prx * 0.36))
-    gx = px - int(prx * 0.35)
-    gy = py - int(pry * 0.35)
-    draw.ellipse((gx - gr, gy - gr, gx + gr, gy + gr), fill=(255, 255, 255))
-    if lid_top > 0 and lid_color is not None:
-        draw.pieslice((cx - rx, cy - ry, cx + rx, cy + ry), start=180, end=360, fill=lid_color, outline=OUTLINE, width=OUT_W_MED)
-        draw.line([(cx - rx, cy), (cx + rx, cy)], fill=OUTLINE, width=OUT_W_MED)
-
-
-def draw_pip(draw, cx, cy, size, suit, angle_deg=0):
-    """Draw a crisp playing card suit pip (heart, diamond, spade, club)."""
-    red = (220, 38, 42)
-    black = (22, 24, 34)
-    if suit == "diamond":
-        pts = [(cx, cy - size), (cx + size * 0.78, cy), (cx, cy + size), (cx - size * 0.78, cy)]
-        pts = [rot_pt(x, y, cx, cy, angle_deg) for x, y in pts]
-        draw.polygon(pts, fill=red)
-    elif suit == "heart":
-        pts = [
-            (cx, cy + size * 0.95),
-            (cx - size * 0.95, cy - size * 0.1),
-            (cx - size * 0.55, cy - size * 0.75),
-            (cx, cy - size * 0.3),
-            (cx + size * 0.55, cy - size * 0.75),
-            (cx + size * 0.95, cy - size * 0.1),
-        ]
-        pts = [rot_pt(x, y, cx, cy, angle_deg) for x, y in pts]
-        draw.polygon(pts, fill=red)
-        for ox in (-0.42, 0.42):
-            lx, ly = rot_pt(cx + ox * size, cy - 0.32 * size, cx, cy, angle_deg)
-            r = size * 0.46
-            draw.ellipse((lx - r, ly - r, lx + r, ly + r), fill=red)
-    elif suit == "spade":
-        pts = [
-            (cx, cy - size * 0.95),
-            (cx + size * 0.88, cy + size * 0.15),
-            (cx + size * 0.35, cy + size * 0.52),
-            (cx, cy + size * 0.2),
-            (cx - size * 0.35, cy + size * 0.52),
-            (cx - size * 0.88, cy + size * 0.15),
-        ]
-        pts = [rot_pt(x, y, cx, cy, angle_deg) for x, y in pts]
-        draw.polygon(pts, fill=black)
-        stem = [(cx, cy + size * 0.15), (cx + size * 0.35, cy + size * 0.92), (cx - size * 0.35, cy + size * 0.92)]
-        stem = [rot_pt(x, y, cx, cy, angle_deg) for x, y in stem]
-        draw.polygon(stem, fill=black)
-    else:
-        for ox, oy in ((0, -0.45), (-0.45, 0.2), (0.45, 0.2)):
-            lx, ly = rot_pt(cx + ox * size, cy + oy * size, cx, cy, angle_deg)
-            r = size * 0.42
-            draw.ellipse((lx - r, ly - r, lx + r, ly + r), fill=black)
-        stem = [(cx, cy + size * 0.1), (cx + size * 0.32, cy + size * 0.92), (cx - size * 0.32, cy + size * 0.92)]
-        stem = [rot_pt(x, y, cx, cy, angle_deg) for x, y in stem]
-        draw.polygon(stem, fill=black)
-
-
-def draw_card(draw, cx, cy, w, h, angle_deg, suit="heart", double_pip=False):
-    """Draw a white rectangular playing card with dark outline and bold red/black pips."""
-    hw, hh = w / 2, h / 2
-    corners = [
-        (cx - hw, cy - hh),
-        (cx + hw, cy - hh),
-        (cx + hw, cy + hh),
-        (cx - hw, cy + hh),
-    ]
-    rcorners = [rot_pt(x, y, cx, cy, angle_deg) for x, y in corners]
-    scorners = [(x + 4, y + 6) for x, y in rcorners]
-    draw.polygon(scorners, fill=(15, 70, 35))
-    draw_outlined_poly(draw, rcorners, fill=(252, 252, 248), outline=OUTLINE, width=OUT_W_MED)
-
-    if double_pip:
-        p1x, p1y = rot_pt(cx - hw * 0.48, cy - hh * 0.48, cx, cy, angle_deg)
-        p2x, p2y = rot_pt(cx + hw * 0.48, cy + hh * 0.48, cx, cy, angle_deg)
-        draw_pip(draw, p1x, p1y, w * 0.17, suit, angle_deg)
-        draw_pip(draw, p2x, p2y, w * 0.17, suit, angle_deg + 180)
-        draw_pip(draw, cx, cy, w * 0.27, suit, angle_deg)
-    else:
-        draw_pip(draw, cx, cy, w * 0.30, suit, angle_deg)
-
-
-def draw_chip(draw, cx, cy, rx, ry, color_main, color_stripe=(248, 248, 244), thick=14):
-    """Draw a single 3D poker chip."""
-    draw.rectangle((cx - rx, cy, cx + rx, cy + thick), fill=color_main)
-    draw.ellipse((cx - rx, cy + thick - ry, cx + rx, cy + thick + ry), fill=color_main, outline=OUTLINE, width=OUT_W_THIN)
-    draw.line([(cx - rx, cy), (cx - rx, cy + thick)], fill=OUTLINE, width=OUT_W_THIN)
-    draw.line([(cx + rx, cy), (cx + rx, cy + thick)], fill=OUTLINE, width=OUT_W_THIN)
-    for sx in (-0.55, 0.0, 0.55):
-        x0 = cx + sx * rx - rx * 0.12
-        x1 = cx + sx * rx + rx * 0.12
-        draw.rectangle((x0, cy + ry * 0.55, x1, cy + thick + ry * 0.55), fill=color_stripe)
-    draw.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=color_main, outline=OUTLINE, width=OUT_W_THIN)
-    irx, iry = rx * 0.62, ry * 0.62
-    draw.ellipse((cx - irx, cy - iry, cx + irx, cy + iry), outline=color_stripe, width=5)
-
-
-def draw_chip_stack(draw, cx, base_y, count, color_main, color_stripe=(248, 248, 244), rx=38, ry=15, step=15, lean_dx=0.0):
-    """Draw a stack of poker chips from bottom to top."""
-    draw.ellipse((cx - rx - 6, base_y - ry + 8, cx + rx + 10, base_y + ry + 14), fill=(18, 92, 44))
-    for i in range(count):
-        cy = base_y - i * step
-        ox = cx + i * lean_dx
-        draw_chip(draw, ox, cy, rx, ry, color_main, color_stripe, thick=step)
-
-
-def make_radial_glow(size, center, radius, inner_rgba, outer_rgba, aspect_y=1.0):
-    """Create a smooth radial/elliptical gradient RGBA image."""
-    gw, gh = 256, 256
-    small = Image.new("RGBA", (gw, gh), (0, 0, 0, 0))
-    px = small.load()
-    cx = center[0] * gw / size[0]
-    cy = center[1] * gh / size[1]
-    rad = radius * gw / size[0]
-    for y in range(gh):
-        for x in range(gw):
-            d = math.hypot(x - cx, (y - cy) / aspect_y) / rad
-            t = min(1.0, max(0.0, d))
-            t_smooth = t * t * (3 - 2 * t)
-            px[x, y] = lerp_color(inner_rgba, outer_rgba, t_smooth)
-    return small.resize(size, Image.Resampling.BILINEAR)
-
-
-def make_vignette(size, strength=195, color=(8, 14, 34)):
-    """Create deep 3 a.m. blue night corner vignette RGBA overlay."""
-    gw, gh = 256, 256
-    small = Image.new("RGBA", (gw, gh), (0, 0, 0, 0))
-    px = small.load()
-    cx, cy = gw / 2.0, gh / 2.0
-    max_d = math.hypot(cx, cy)
-    for y in range(gh):
-        for x in range(gw):
-            d = math.hypot(x - cx, y - cy) / max_d
-            t = max(0.0, (d - 0.44) / 0.56)
-            t = min(1.0, t) ** 1.55
-            a = int(strength * t)
-            px[x, y] = (color[0], color[1], color[2], a)
-    return small.resize(size, Image.Resampling.BILINEAR)
-
-
-def draw_fridge_interior(img):
-    """Draw fridge walls, 3:00 wall clock, top bulb, warm light pool, and two glass shelves."""
-    draw = ImageDraw.Draw(img)
-
-    # 1. Outer fridge body frame
-    draw.rectangle((0, 0, W, H), fill=(58, 76, 100))
-
-    # 2. Inner back wall with deeper cool blue-grey gradient
-    wall_left, wall_top, wall_right, wall_bot = 150, 90, W - 150, H - 55
-    top_col = (196, 216, 234)
-    bot_col = (108, 134, 166)
-    for y in range(wall_top, wall_bot):
-        t = (y - wall_top) / (wall_bot - wall_top)
-        col = lerp_color(top_col, bot_col, t)
-        draw.line([(wall_left, y), (wall_right, y)], fill=col)
-
-    # 3. Side perspective walls (left & right)
-    left_wall_pts = [(75, 40), (150, 90), (150, wall_bot), (75, H - 30)]
-    right_wall_pts = [(W - 75, 40), (W - 150, 90), (W - 150, wall_bot), (W - 75, H - 30)]
-    top_wall_pts = [(75, 40), (W - 75, 40), (W - 150, 90), (150, 90)]
-    draw_outlined_poly(draw, left_wall_pts, fill=(104, 128, 158), outline=OUTLINE, width=OUT_W_MED)
-    draw_outlined_poly(draw, right_wall_pts, fill=(104, 128, 158), outline=OUTLINE, width=OUT_W_MED)
-    draw_outlined_poly(draw, top_wall_pts, fill=(142, 166, 192), outline=OUTLINE, width=OUT_W_MED)
-
-    # Outer fridge door gasket / frame border
-    draw.rectangle((0, 0, W, 42), fill=(68, 88, 114))
-    draw.rectangle((0, H - 34, W, H), fill=(56, 74, 98))
-    draw.rectangle((0, 0, 76, H), fill=(68, 88, 114))
-    draw.rectangle((W - 76, 0, W, H), fill=(68, 88, 114))
-    draw.rectangle((74, 38, W - 74, H - 32), outline=OUTLINE, width=OUT_W_THICK)
-
-    # 4. Warm radial light pool from top-center bulb + warm pool over the poker table
-    glow_top = make_radial_glow(
-        (W, H),
-        center=(W // 2, 195),
-        radius=1220,
-        inner_rgba=(255, 240, 160, 175),
-        outer_rgba=(255, 218, 120, 0),
-    )
-    img.alpha_composite(glow_top)
-
-    glow_table = make_radial_glow(
-        (W, H),
-        center=(W // 2, 1230),
-        radius=940,
-        inner_rgba=(255, 224, 132, 118),
-        outer_rgba=(255, 200, 95, 0),
-        aspect_y=0.72,
-    )
-    img.alpha_composite(glow_table)
-    draw = ImageDraw.Draw(img)
-
-    # 5. Glowing round fridge bulb top-center
-    bx, by = W // 2, 115
-    draw_outlined_round_rect(draw, (bx - 88, 56, bx + 88, 114), radius=24, fill=(168, 184, 202), outline=OUTLINE, width=OUT_W_MED)
-    draw.ellipse((bx - 90, by - 22, bx + 90, by + 112), fill=(255, 244, 168), outline=OUTLINE, width=OUT_W_MED)
-    draw.ellipse((bx - 54, by - 4, bx + 54, by + 82), fill=(255, 255, 236))
-
-    # 6. Small round wall clock on back wall showing 3:00
-    ck_x, ck_y, ck_r = 650, 240, 88
-    draw.ellipse((ck_x - ck_r + 8, ck_y - ck_r + 10, ck_x + ck_r + 8, ck_y + ck_r + 10), fill=(96, 118, 144))
-    draw_outlined_ellipse(draw, (ck_x - ck_r, ck_y - ck_r, ck_x + ck_r, ck_y + ck_r), fill=(72, 114, 156), outline=OUTLINE, width=OUT_W_MED)
-    ir = ck_r - 16
-    draw_outlined_ellipse(draw, (ck_x - ir, ck_y - ir, ck_x + ir, ck_y + ir), fill=(250, 250, 245), outline=OUTLINE, width=OUT_W_THIN)
-    for ang in (0, 90, 180, 270):
-        rad = math.radians(ang)
-        x1 = ck_x + math.cos(rad) * (ir - 21)
-        y1 = ck_y + math.sin(rad) * (ir - 21)
-        x2 = ck_x + math.cos(rad) * (ir - 7)
-        y2 = ck_y + math.sin(rad) * (ir - 7)
-        draw.line([(x1, y1), (x2, y2)], fill=OUTLINE, width=8)
-    # Minute hand -> 12 (straight up), Hour hand -> 3 (straight right)
-    draw.line([(ck_x, ck_y), (ck_x, ck_y - ir + 24)], fill=OUTLINE, width=9)
-    draw.line([(ck_x, ck_y), (ck_x + ir - 34, ck_y)], fill=(215, 52, 48), width=11)
-    draw.ellipse((ck_x - 9, ck_y - 9, ck_x + 9, ck_y + 9), fill=OUTLINE)
-
-    # 7. Two glass shelves with soft shadows
-    def draw_glass_shelf(y_top, thickness=44):
-        y_bot = y_top + thickness
-        sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        sd = ImageDraw.Draw(sh)
-        sd.rectangle((140, y_bot, W - 140, y_bot + 54), fill=(20, 34, 62, 85))
-        sh = sh.filter(ImageFilter.GaussianBlur(14))
-        img.alpha_composite(sh)
-
-        glass = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        gd = ImageDraw.Draw(glass)
-        gd.polygon([(148, y_top - 16), (W - 148, y_top - 16), (W - 104, y_top + 10), (104, y_top + 10)], fill=(205, 234, 248, 150))
-        gd.polygon([(420, y_top - 16), (540, y_top - 16), (480, y_top + 10), (360, y_top + 10)], fill=(255, 255, 255, 110))
-        gd.polygon([(1280, y_top - 16), (1380, y_top - 16), (1320, y_top + 10), (1220, y_top + 10)], fill=(255, 255, 255, 95))
-        gd.rectangle((104, y_top + 10, W - 104, y_bot), fill=(170, 214, 236, 215))
-        gd.line([(104, y_top + 12), (W - 104, y_top + 12)], fill=(246, 252, 255, 240), width=6)
-        gd.rectangle((104, y_top + 10, W - 104, y_bot), outline=OUTLINE, width=OUT_W_MED)
-        gd.line([(104, y_top + 10), (148, y_top - 16)], fill=OUTLINE, width=OUT_W_THIN)
-        gd.line([(W - 104, y_top + 10), (W - 148, y_top - 16)], fill=OUTLINE, width=OUT_W_THIN)
-        img.alpha_composite(glass)
-
-    draw_glass_shelf(595, thickness=40)
-    draw_glass_shelf(1555, thickness=46)
-
-    # Deeper blue 3 a.m. corner vignette on walls before characters
-    img.alpha_composite(make_vignette((W, H), strength=185, color=(8, 15, 36)))
-
-
-def draw_top_shelf_gags(img):
-    """Draw the three supporting gags on the top shelf (y ~ 595)."""
-    draw = ImageDraw.Draw(img)
-    shelf_y = 595
-
-    # --- 1. Cake slice with a bite taken out and guilty sideways eyes (Left: x ~ 415) ---
-    cx, base_y = 415, shelf_y
-    draw_outlined_ellipse(draw, (cx - 140, base_y - 26, cx + 140, base_y + 16), fill=(242, 246, 252), outline=OUTLINE, width=OUT_W_MED)
-    sponge_pts = [
-        (cx - 105, base_y - 12),
-        (cx + 88, base_y - 26),
-        (cx + 72, base_y - 46),
-        (cx + 86, base_y - 68),
-        (cx + 68, base_y - 92),
-        (cx + 84, base_y - 114),
-        (cx + 68, base_y - 135),
-        (cx - 105, base_y - 115),
-    ]
-    draw_outlined_poly(draw, sponge_pts, fill=(244, 188, 84), outline=OUTLINE, width=OUT_W_MED)
-    draw.line([(cx - 100, base_y - 64), (cx + 78, base_y - 78)], fill=(228, 74, 108), width=14)
-    top_pts = [
-        (cx - 108, base_y - 115),
-        (cx + 70, base_y - 135),
-        (cx + 82, base_y - 152),
-        (cx + 25, base_y - 196),
-    ]
-    draw_outlined_poly(draw, top_pts, fill=(255, 134, 174), outline=OUTLINE, width=OUT_W_MED)
-    # Subtle cold rim light on left edge of cake
-    draw.line([(cx - 98, base_y - 110), (cx - 98, base_y - 18)], fill=(185, 232, 255), width=6)
-    draw_outlined_ellipse(draw, (cx + 6, base_y - 222, cx + 48, base_y - 180), fill=(226, 36, 48), outline=OUTLINE, width=OUT_W_THIN)
-    draw.ellipse((cx + 16, base_y - 214, cx + 28, base_y - 202), fill=(255, 190, 195))
-
-    draw_eye(draw, cx - 36, base_y - 82, 24, 26, look_dx=10, look_dy=0, pupil_scale=0.42)
-    draw_eye(draw, cx + 20, base_y - 88, 24, 26, look_dx=10, look_dy=0, pupil_scale=0.42)
-    draw.line([(cx - 26, base_y - 36), (cx - 8, base_y - 42), (cx + 10, base_y - 34)], fill=OUTLINE, width=6, joint="curve")
-
-    # --- 2. Leftover container asleep with Zzz (Center: x ~ 910) ---
-    lx, ly = 910, shelf_y
-    draw.ellipse((lx - 138, ly - 18, lx + 138, ly + 14), fill=(95, 122, 152))
-    tub_pts = [(lx - 122, ly - 108), (lx + 122, ly - 108), (lx + 104, ly - 6), (lx - 104, ly - 6)]
-    draw_outlined_poly(draw, tub_pts, fill=(195, 224, 238), outline=OUTLINE, width=OUT_W_MED)
-    food_pts = [(lx - 108, ly - 56), (lx + 108, ly - 56), (lx + 98, ly - 12), (lx - 98, ly - 12)]
-    draw.polygon(food_pts, fill=(230, 140, 72))
-    draw_outlined_round_rect(draw, (lx - 134, ly - 134, lx + 134, ly - 100), radius=14, fill=(58, 146, 222), outline=OUTLINE, width=OUT_W_MED)
-    draw.line([(lx - 120, ly - 126), (lx + 120, ly - 126)], fill=(180, 228, 255), width=5)
-    draw.arc((lx - 58, ly - 92, lx - 12, ly - 60), start=15, end=165, fill=OUTLINE, width=7)
-    draw.arc((lx + 12, ly - 92, lx + 58, ly - 60), start=15, end=165, fill=OUTLINE, width=7)
-    draw.arc((lx - 18, ly - 64, lx + 18, ly - 40), start=15, end=165, fill=OUTLINE, width=6)
-
-    draw_z(draw, lx + 65, ly - 185, 24)
-    draw_z(draw, lx + 98, ly - 228, 32)
-    draw_z(draw, lx + 140, ly - 280, 42)
-
-    # --- 3. Milk carton standing guard at the side holding a tiny flashlight with visible light cone (Right: x ~ 1560) ---
-    mx, my = 1560, shelf_y
-    cone_img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    cd = ImageDraw.Draw(cone_img)
-    flash_tip = (mx - 128, my - 112)
-    cone_pts = [flash_tip, (mx - 580, my - 255), (mx - 560, my + 5)]
-    cd.polygon(cone_pts, fill=(255, 246, 130, 96))
-    inner_pts = [flash_tip, (mx - 480, my - 195), (mx - 470, my - 45)]
-    cd.polygon(inner_pts, fill=(255, 252, 185, 80))
-    cone_img = cone_img.filter(ImageFilter.GaussianBlur(8))
-    img.alpha_composite(cone_img)
-    draw = ImageDraw.Draw(img)
-
-    draw.ellipse((mx - 95, my - 16, mx + 95, my + 14), fill=(95, 122, 152))
-    draw_outlined_round_rect(draw, (mx - 76, my - 235, mx + 76, my - 6), radius=10, fill=(246, 250, 255), outline=OUTLINE, width=OUT_W_MED)
-    draw.rectangle((mx - 72, my - 115, mx + 72, my - 12), fill=(52, 128, 214))
-    # Subtle cold rim light on right edge of milk carton
-    draw.line([(mx + 67, my - 226), (mx + 67, my - 16)], fill=(175, 224, 255), width=7)
-    draw.rectangle((mx - 76, my - 235, mx + 76, my - 6), outline=OUTLINE, width=OUT_W_MED)
-    gable_pts = [(mx - 76, my - 235), (mx - 40, my - 295), (mx + 40, my - 295), (mx + 76, my - 235)]
-    draw_outlined_poly(draw, gable_pts, fill=(232, 240, 250), outline=OUTLINE, width=OUT_W_MED)
-    draw_outlined_round_rect(draw, (mx - 42, my - 318, mx + 42, my - 292), radius=6, fill=(52, 128, 214), outline=OUTLINE, width=OUT_W_MED)
-
-    draw_eye(draw, mx - 28, my - 178, 22, 24, look_dx=-8, look_dy=0)
-    draw_eye(draw, mx + 26, my - 178, 22, 24, look_dx=-8, look_dy=0)
-    draw.line([(mx - 50, my - 210), (mx - 6, my - 196)], fill=OUTLINE, width=8)
-    draw.line([(mx + 48, my - 210), (mx + 6, my - 196)], fill=OUTLINE, width=8)
-    draw.line([(mx - 18, my - 138), (mx + 18, my - 138)], fill=OUTLINE, width=7)
-
-    draw.line([(mx - 74, my - 132), (mx - 104, my - 114)], fill=OUTLINE, width=10)
-    draw_outlined_poly(
-        draw,
-        [(mx - 86, my - 102), (mx - 122, my - 102), (mx - 134, my - 124), (mx - 86, my - 120)],
-        fill=(64, 72, 88),
-        outline=OUTLINE,
-        width=OUT_W_THIN,
-    )
-    draw.ellipse((mx - 138, my - 124, mx - 122, my - 100), fill=(255, 248, 150), outline=OUTLINE, width=4)
-
-
-def draw_cheese_character(draw, cx, cy):
-    """Yellow Swiss cheese wedge sweating nervously behind upper-left of poker table."""
-    top_face = [(cx - 162, cy - 106), (cx + 12, cy - 196), (cx + 168, cy - 84), (cx - 16, cy + 6)]
-    front_face = [(cx - 162, cy - 106), (cx - 16, cy + 6), (cx - 16, cy + 184), (cx - 162, cy + 62)]
-    right_face = [(cx - 16, cy + 6), (cx + 168, cy - 84), (cx + 168, cy + 94), (cx - 16, cy + 184)]
-
-    draw_outlined_poly(draw, front_face, fill=(238, 174, 24), outline=OUTLINE, width=OUT_W_THICK)
-    draw_outlined_poly(draw, right_face, fill=(255, 212, 46), outline=OUTLINE, width=OUT_W_THICK)
-    draw_outlined_poly(draw, top_face, fill=(255, 226, 86), outline=OUTLINE, width=OUT_W_THICK)
-
-    # Subtle cold rim light on outer left & top-left edge
-    draw.line([(cx - 154, cy - 98), (cx - 154, cy + 54)], fill=(180, 232, 255), width=8)
-    draw.line([(cx - 152, cy - 106), (cx + 10, cy - 188)], fill=(205, 242, 255), width=7)
-
-    # Swiss cheese holes
-    for hx, hy, hr, col in [
-        (cx - 106, cy - 14, 20, (206, 140, 12)),
-        (cx - 64, cy + 68, 16, (206, 140, 12)),
-        (cx + 114, cy + 36, 20, (226, 168, 22)),
-        (cx + 10, cy - 128, 18, (235, 186, 36)),
-    ]:
-        draw.ellipse((hx - hr, hy - hr, hx + hr, hy + hr), fill=col, outline=OUTLINE, width=5)
-
-    # Nervous wide eyes on the right_face
-    draw_eye(draw, cx + 42, cy + 18, 29, 32, look_dx=-9, look_dy=4, pupil_scale=0.35)
-    draw_eye(draw, cx + 108, cy - 8, 29, 32, look_dx=-9, look_dy=4, pupil_scale=0.35)
-    draw.line([(cx + 14, cy - 24), (cx + 58, cy - 38)], fill=OUTLINE, width=8)
-    draw.line([(cx + 84, cy - 46), (cx + 130, cy - 52)], fill=OUTLINE, width=8)
-    draw.line(
-        [(cx + 42, cy + 74), (cx + 64, cy + 64), (cx + 86, cy + 76), (cx + 108, cy + 62)],
-        fill=OUTLINE,
-        width=8,
-        joint="curve",
-    )
-
-    # Sweat drops
-    for sx, sy, s in [(cx - 16, cy - 196, 1.05), (cx + 178, cy - 106, 0.90), (cx + 165, cy - 22, 0.78)]:
-        drop = [(sx, sy - 26 * s), (sx + 16 * s, sy + 6 * s), (sx, sy + 20 * s), (sx - 16 * s, sy + 6 * s)]
-        draw_outlined_poly(draw, drop, fill=(105, 224, 255), outline=OUTLINE, width=5)
-
-    # Tiny arms clutching cards clearly visible above table rim
-    draw.line([(cx - 12, cy + 94), (cx + 28, cy + 116)], fill=OUTLINE, width=12)
-    draw_card(draw, cx + 38, cy + 112, 66, 90, angle_deg=-12, suit="club")
-    draw_card(draw, cx + 78, cy + 108, 66, 90, angle_deg=8, suit="diamond")
-
-
-def draw_egg_character(draw, cx, cy):
-    """White egg with a crack seated behind upper-right of poker table, arms up in shock."""
-    rx, ry = 124, 166
-    # Egg body
-    draw_outlined_ellipse(draw, (cx - rx, cy - ry, cx + rx, cy + ry), fill=(252, 249, 242), outline=OUTLINE, width=OUT_W_THICK)
-    # Subtle cel shadow on right edge + cool cold rim light along outer right arc
-    draw.arc((cx - rx + 12, cy - ry + 12, cx + rx - 8, cy + ry - 8), start=300, end=65, fill=(214, 224, 240), width=22)
-    draw.arc((cx - rx + 8, cy - ry + 8, cx + rx - 8, cy + ry - 8), start=295, end=355, fill=(175, 226, 255), width=8)
-    draw.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), outline=OUTLINE, width=OUT_W_THICK)
-
-    # Jagged crack across top/brow
-    crack = [
-        (cx - 52, cy - 148),
-        (cx - 24, cy - 104),
-        (cx - 46, cy - 78),
-        (cx - 6, cy - 56),
-        (cx - 18, cy - 30),
-    ]
-    draw.line(crack, fill=OUTLINE, width=9, joint="miter")
-    draw.line([(cx - 24, cy - 104), (cx + 10, cy - 118)], fill=OUTLINE, width=6)
-
-    # Huge shocked eyes
-    draw_eye(draw, cx - 46, cy - 12, 33, 37, look_dx=0, look_dy=4, pupil_scale=0.30)
-    draw_eye(draw, cx + 42, cy - 12, 33, 37, look_dx=0, look_dy=4, pupil_scale=0.30)
-    draw.arc((cx - 78, cy - 70, cx - 14, cy - 40), start=190, end=350, fill=OUTLINE, width=8)
-    draw.arc((cx + 14, cy - 70, cx + 78, cy - 40), start=190, end=350, fill=OUTLINE, width=8)
-    # Big O-shaped shocked mouth
-    draw_outlined_ellipse(draw, (cx - 26, cy + 44, cx + 26, cy + 106), fill=(58, 28, 38), outline=OUTLINE, width=OUT_W_MED)
-
-    # Arms thrown up in shock
-    draw.line([(cx - 118, cy + 28), (cx - 172, cy - 30)], fill=OUTLINE, width=13)
-    draw.ellipse((cx - 186, cy - 44, cx - 158, cy - 16), fill=(252, 249, 242), outline=OUTLINE, width=6)
-    draw.line([(cx + 118, cy + 28), (cx + 172, cy - 30)], fill=OUTLINE, width=13)
-    draw.ellipse((cx + 158, cy - 44, cx + 186, cy - 16), fill=(252, 249, 242), outline=OUTLINE, width=6)
-
-
-def draw_pickle_character(draw, cx, cy):
-    """Green pickle wearing sunglasses holding cards on the left of the poker table."""
-    # Contact shadow on shelf
-    draw.ellipse((cx - 130, cy + 175, cx + 130, cy + 230), fill=(88, 114, 142))
-
-    # Curved pickle body
-    body_pts = [
-        (cx - 80, cy - 185),
-        (cx + 18, cy - 218),
-        (cx + 98, cy - 156),
-        (cx + 108, cy - 12),
-        (cx + 122, cy + 135),
-        (cx + 62, cy + 206),
-        (cx - 65, cy + 198),
-        (cx - 114, cy + 100),
-        (cx - 120, cy - 62),
-    ]
-    draw_outlined_poly(draw, body_pts, fill=(56, 174, 68), outline=OUTLINE, width=OUT_W_THICK)
-    draw_outlined_ellipse(draw, (cx - 108, cy - 218, cx + 104, cy + 22), fill=(56, 174, 68), outline=OUTLINE, width=OUT_W_THICK)
-    draw_outlined_ellipse(draw, (cx - 116, cy - 44, cx + 118, cy + 210), fill=(56, 174, 68), outline=OUTLINE, width=OUT_W_THICK)
-    draw.ellipse((cx - 98, cy - 168, cx + 96, cy + 158), fill=(56, 174, 68))
-
-    # Lighter green belly highlight
-    draw.ellipse((cx - 58, cy - 140, cx + 26, cy + 128), fill=(96, 206, 98))
-
-    # Subtle cold rim light along outer left edge
-    draw.arc((cx - 108, cy - 210, cx + 96, cy + 14), start=130, end=235, fill=(165, 232, 255), width=8)
-    draw.arc((cx - 110, cy - 36, cx + 110, cy + 202), start=125, end=210, fill=(165, 232, 255), width=8)
-
-    # Pickle bumps/warts
-    for bx, by, br in [
-        (cx - 80, cy - 92, 14),
-        (cx - 88, cy + 48, 16),
-        (cx + 76, cy + 114, 15),
-        (cx + 70, cy - 132, 13),
-        (cx - 16, cy + 158, 14),
-    ]:
-        draw_outlined_ellipse(draw, (bx - br, by - br, bx + br, by + br), fill=(38, 138, 50), outline=OUTLINE, width=5)
-
-    # Cool dark sunglasses
-    draw.line([(cx - 18, cy - 84), (cx + 28, cy - 84)], fill=OUTLINE, width=10)
-    draw_outlined_round_rect(draw, (cx - 104, cy - 118, cx - 12, cy - 50), radius=15, fill=(20, 24, 34), outline=OUTLINE, width=OUT_W_MED)
-    draw_outlined_round_rect(draw, (cx + 14, cy - 118, cx + 108, cy - 50), radius=15, fill=(20, 24, 34), outline=OUTLINE, width=OUT_W_MED)
-    draw.line([(cx - 88, cy - 102), (cx - 58, cy - 64)], fill=(235, 245, 255), width=7)
-    draw.line([(cx + 32, cy - 102), (cx + 62, cy - 64)], fill=(235, 245, 255), width=7)
-
-    # Sly smirk
-    draw.arc((cx - 36, cy - 40, cx + 54, cy + 14), start=10, end=155, fill=OUTLINE, width=8)
-
-    # Arm holding fan of cards
-    draw.line([(cx + 92, cy + 32), (cx + 178, cy + 54)], fill=OUTLINE, width=14)
-    draw.ellipse((cx + 164, cy + 36, cx + 196, cy + 68), fill=(56, 174, 68), outline=OUTLINE, width=6)
-
-    # Fan of 3 playing cards
-    draw_card(draw, cx + 200, cy + 36, 82, 114, angle_deg=-20, suit="spade", double_pip=True)
-    draw_card(draw, cx + 245, cy + 24, 82, 114, angle_deg=-2, suit="heart", double_pip=True)
-    draw_card(draw, cx + 290, cy + 38, 82, 114, angle_deg=18, suit="spade", double_pip=True)
-
-
-def draw_sausage_character(draw, cx, cy):
-    """Curved red sausage with tied ends and glossy highlight pushing chips all-in."""
-    # Contact shadow on shelf
-    draw.ellipse((cx - 115, cy + 175, cx + 125, cy + 230), fill=(88, 114, 142))
-
-    # Quadratic Bezier spine for curved sausage: bows forward-left toward the table, ends curve right
-    p0 = (cx + 38, cy - 196)
-    p1 = (cx - 56, cy)
-    p2 = (cx + 38, cy + 196)
-
-    def bezier(t):
-        u = 1.0 - t
-        bx = u * u * p0[0] + 2 * u * t * p1[0] + t * t * p2[0]
-        by = u * u * p0[1] + 2 * u * t * p1[1] + t * t * p2[1]
-        tx = 2 * u * (p1[0] - p0[0]) + 2 * t * (p2[0] - p1[0])
-        ty = 2 * u * (p1[1] - p0[1]) + 2 * t * (p2[1] - p1[1])
-        length = math.hypot(tx, ty) or 1.0
-        tx /= length
-        ty /= length
-        # Right-hand normal
-        nx, ny = ty, -tx
-        return bx, by, tx, ty, nx, ny
-
-    # Tied sausage casing ends at top (t=0) and bottom (t=1)
-    def draw_tied_end(bx, by, tx, ty, nx, ny, sign):
-        # sign = -1 at top, +1 at bottom
-        knot_x = bx + sign * tx * 14
-        knot_y = by + sign * ty * 14
-        tip_x = bx + sign * tx * 46
-        tip_y = by + sign * ty * 46
-        flare_pts = [
-            (knot_x - nx * 12, knot_y - ny * 12),
-            (tip_x - nx * 30, tip_y - ny * 30),
-            (tip_x + nx * 30, tip_y + ny * 30),
-            (knot_x + nx * 12, knot_y + ny * 12),
-        ]
-        draw_outlined_poly(draw, flare_pts, fill=(198, 42, 36), outline=OUTLINE, width=OUT_W_MED)
-        # String/casing pinch ring
-        draw.line(
-            [(knot_x - nx * 18, knot_y - ny * 18), (knot_x + nx * 18, knot_y + ny * 18)],
-            fill=(238, 196, 128),
-            width=11,
-        )
-        draw.line(
-            [(knot_x - nx * 18, knot_y - ny * 18), (knot_x + nx * 18, knot_y + ny * 18)],
-            fill=OUTLINE,
-            width=4,
-        )
-
-    b0 = bezier(0.0)
-    b1 = bezier(1.0)
-    draw_tied_end(*b0, sign=-1)
-    draw_tied_end(*b1, sign=1)
-
-    # Build curved sausage body polygon with rounded ends
-    steps = 44
-    left_side = []
-    right_side = []
-    max_r = 88.0
+def bezier_pts(p0, p1, p2, p3, steps=20):
+    pts = []
     for i in range(steps + 1):
         t = i / steps
-        bx, by, tx, ty, nx, ny = bezier(t)
-        # Smooth rounded-cap taper at very ends
-        if t < 0.14:
-            k = t / 0.14
-            r = max_r * math.sqrt(max(0.04, 1.0 - (1.0 - k) ** 2))
-        elif t > 0.86:
-            k = (1.0 - t) / 0.14
-            r = max_r * math.sqrt(max(0.04, 1.0 - (1.0 - k) ** 2))
-        else:
-            r = max_r
-        left_side.append((bx - nx * r, by - ny * r))
-        right_side.append((bx + nx * r, by + ny * r))
-
-    body_poly = left_side + list(reversed(right_side))
-    draw_outlined_poly(draw, body_poly, fill=(224, 54, 44), outline=OUTLINE, width=OUT_W_THICK)
-
-    # Darker cel shade along outer right curved edge + cold rim light on far right edge
-    shade_pts = []
-    rim_pts = []
-    for i in range(4, steps - 3):
-        t = i / steps
-        bx, by, tx, ty, nx, ny = bezier(t)
-        shade_pts.append((bx + nx * 64, by + ny * 64))
-        rim_pts.append((bx + nx * 77, by + ny * 77))
-    draw.line(shade_pts, fill=(182, 36, 30), width=18, joint="curve")
-    draw.line(rim_pts, fill=(170, 224, 255), width=7, joint="curve")
-
-    # Glossy sausage highlight curve along front-left face
-    gloss_pts = []
-    for i in range(7, steps - 14):
-        t = i / steps
-        bx, by, tx, ty, nx, ny = bezier(t)
-        gloss_pts.append((bx - nx * 50, by - ny * 50))
-    draw.line(gloss_pts, fill=(255, 162, 148), width=16, joint="curve")
-    spec_pts = []
-    for i in range(9, 18):
-        t = i / steps
-        bx, by, tx, ty, nx, ny = bezier(t)
-        spec_pts.append((bx - nx * 52, by - ny * 52))
-    draw.line(spec_pts, fill=(255, 224, 218), width=8, joint="curve")
-
-    # Scheming half-lidded eyes positioned on the curved face
-    face_x = cx - 16
-    draw_eye(draw, face_x - 36, cy - 72, 25, 25, look_dx=-8, look_dy=2, lid_top=0.35, lid_color=(224, 54, 44))
-    draw_eye(draw, face_x + 28, cy - 72, 25, 25, look_dx=-8, look_dy=2, lid_top=0.35, lid_color=(224, 54, 44))
-
-    # Mischievous wide grin with white teeth
-    draw.pieslice((face_x - 58, cy - 38, face_x + 54, cy + 48), start=5, end=175, fill=(255, 255, 255), outline=OUTLINE, width=OUT_W_MED)
-    draw.line([(face_x - 58, cy + 5), (face_x + 54, cy + 5)], fill=OUTLINE, width=OUT_W_MED)
-
-    # Arms reaching left onto the table pushing the tall all-in chip stack
-    draw.line([(face_x - 76, cy + 20), (cx - 268, cy + 22)], fill=OUTLINE, width=15)
-    draw.ellipse((cx - 284, cy + 6, cx - 252, cy + 38), fill=(224, 54, 44), outline=OUTLINE, width=6)
-    draw.line([(face_x - 68, cy + 68), (cx - 262, cy + 80)], fill=OUTLINE, width=15)
-    draw.ellipse((cx - 278, cy + 64, cx - 246, cy + 96), fill=(224, 54, 44), outline=OUTLINE, width=6)
+        u = 1.0 - t
+        x = (u * u * u) * p0[0] + 3 * (u * u) * t * p1[0] + 3 * u * (t * t) * p2[0] + (t * t * t) * p3[0]
+        y = (u * u * u) * p0[1] + 3 * (u * u) * t * p1[1] + 3 * u * (t * t) * p2[1] + (t * t * t) * p3[1]
+        pts.append((x, y))
+    return pts
 
 
-def draw_poker_scene(img):
-    """Draw the enlarged center focal point: poker game on the middle shelf."""
-    draw = ImageDraw.Draw(img)
+def write_png(path, width, height, rgb_buf):
+    """Write an RGB bytearray to a valid PNG file using struct and zlib."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
 
-    tx, ty = 1024, 1345
-    trx, try_ = 540, 202
+    def chunk(tag, data):
+        return (
+            struct.pack("!I", len(data))
+            + tag
+            + data
+            + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
 
-    # 1. Back characters (seated behind the table!)
-    draw_cheese_character(draw, 720, 1030)
-    # Egg seated behind the table rim (mouth stays above rim, base tucks behind)
-    draw_egg_character(draw, 1335, 1048)
+    stride = width * 3
+    rows = bytearray((stride + 1) * height)
+    for y in range(height):
+        src_off = y * stride
+        dst_off = y * (stride + 1)
+        rows[dst_off] = 1  # Sub filter
+        row_slice = rgb_buf[src_off : src_off + stride]
+        rows[dst_off + 1 : dst_off + 4] = row_slice[0:3]
+        for i in range(3, stride):
+            rows[dst_off + 1 + i] = (row_slice[i] - row_slice[i - 3]) & 0xFF
 
-    # Contact shadow behind the table rim where the egg sits
-    egg_table_y = ty - try_ * math.sqrt(max(0.0, 1.0 - ((1335 - tx) / trx) ** 2))
-    draw.ellipse((1335 - 106, egg_table_y - 8, 1335 + 106, egg_table_y + 22), fill=(18, 68, 38))
+    ihdr = struct.pack("!IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    idat = zlib.compress(bytes(rows), level=9)
 
-    # 2. Round green poker table (upturned container lid)
-    draw.ellipse((tx - trx - 14, ty - try_ + 30, tx + trx + 14, ty + try_ + 48), fill=(76, 106, 136))
-    draw_outlined_ellipse(draw, (tx - trx, ty - try_ + 24, tx + trx, ty + try_ + 28), fill=(22, 114, 54), outline=OUTLINE, width=OUT_W_THICK)
-    draw_outlined_ellipse(draw, (tx - trx, ty - try_, tx + trx, ty + try_), fill=(34, 158, 78), outline=OUTLINE, width=OUT_W_THICK)
-    irx, iry = trx - 32, try_ - 16
-    draw.ellipse((tx - irx, ty - iry, tx + irx, ty + iry), outline=(66, 198, 112), width=8)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n")
+        f.write(chunk(b"IHDR", ihdr))
+        f.write(chunk(b"IDAT", idat))
+        f.write(chunk(b"IEND", b""))
 
-    # Contact shadow on the felt/rim right in front of the egg so it feels grounded
-    draw.ellipse((1335 - 102, egg_table_y + 2, 1335 + 102, egg_table_y + 30), fill=(24, 118, 56))
 
-    # 3. Community cards & pot chips on the table
-    draw_card(draw, tx - 162, ty - 32, 84, 118, angle_deg=-14, suit="heart", double_pip=True)
-    draw_card(draw, tx - 68, ty - 48, 84, 118, angle_deg=-3, suit="spade", double_pip=True)
-    draw_card(draw, tx + 26, ty - 38, 84, 118, angle_deg=10, suit="diamond", double_pip=True)
+class Canvas:
+    """Pure-Python 2D RGB rasterizer with anti-aliased SDF primitives and polygon scanfill."""
 
-    # Small chip stacks around players
-    draw_chip_stack(draw, tx - 305, ty + 38, 4, (42, 104, 212), rx=38, ry=15, step=15)
-    draw_chip_stack(draw, tx - 220, ty - 95, 3, (226, 178, 34), rx=36, ry=14, step=14)
-    draw_chip_stack(draw, tx + 125, ty - 102, 4, (218, 48, 52), rx=36, ry=14, step=14)
+    def __init__(self, width, height, bg=(12, 18, 34)):
+        self.w = width
+        self.h = height
+        self.buf = bytearray(bg) * (width * height)
 
-    # Center pot pile
-    draw_chip_stack(draw, tx - 12, ty + 70, 3, (218, 48, 52), rx=38, ry=15, step=15)
-    draw_chip_stack(draw, tx + 66, ty + 88, 2, (42, 104, 212), rx=38, ry=15, step=15)
-    draw_chip_stack(draw, tx + 26, ty + 108, 2, (242, 242, 236), color_stripe=(218, 48, 52), rx=38, ry=15, step=15)
+    def _blend_idx(self, idx, r, g, b, alpha):
+        if alpha <= 0.0:
+            return
+        if alpha >= 1.0:
+            self.buf[idx] = r
+            self.buf[idx + 1] = g
+            self.buf[idx + 2] = b
+            return
+        inv = 1.0 - alpha
+        self.buf[idx] = int(self.buf[idx] * inv + r * alpha)
+        self.buf[idx + 1] = int(self.buf[idx + 1] * inv + g * alpha)
+        self.buf[idx + 2] = int(self.buf[idx + 2] * inv + b * alpha)
 
-    # Tall leaning stack of chips being pushed ALL-IN by the sausage
-    draw_chip_stack(
-        draw,
-        tx + 322,
-        ty + 36,
-        11,
-        (218, 48, 52),
-        color_stripe=(250, 248, 240),
-        rx=44,
-        ry=16,
-        step=16,
-        lean_dx=-1.9,
+    def fill_gradient_v(self, y0, y1, c_top, c_bot):
+        y_start = max(0, int(y0))
+        y_end = min(self.h, int(y1))
+        span = max(1, y1 - y0)
+        stride = self.w * 3
+        for y in range(y_start, y_end):
+            t = (y - y0) / span
+            r, g, b = lerp_color(c_top, c_bot, t)
+            row = bytes((r, g, b)) * self.w
+            off = y * stride
+            self.buf[off : off + stride] = row
+
+    def radial_glow(self, cx, cy, radius, color, strength=0.65, additive=True):
+        x0 = max(0, int(cx - radius))
+        x1 = min(self.w, int(cx + radius) + 1)
+        y0 = max(0, int(cy - radius))
+        y1 = min(self.h, int(cy + radius) + 1)
+        r_col, g_col, b_col = color
+        inv_r2 = 1.0 / (radius * radius)
+        w = self.w
+        buf = self.buf
+        for y in range(y0, y1):
+            dy = y - cy
+            dy2 = dy * dy
+            row_off = y * w
+            for x in range(x0, x1):
+                dx = x - cx
+                d2 = dx * dx + dy2
+                if d2 < radius * radius:
+                    t = 1.0 - d2 * inv_r2
+                    a = t * t * strength
+                    idx = (row_off + x) * 3
+                    if additive:
+                        buf[idx] = clamp_byte(buf[idx] + r_col * a)
+                        buf[idx + 1] = clamp_byte(buf[idx + 1] + g_col * a)
+                        buf[idx + 2] = clamp_byte(buf[idx + 2] + b_col * a)
+                    else:
+                        inv = 1.0 - a
+                        buf[idx] = int(buf[idx] * inv + r_col * a)
+                        buf[idx + 1] = int(buf[idx + 1] * inv + g_col * a)
+                        buf[idx + 2] = int(buf[idx + 2] * inv + b_col * a)
+
+    def vignette(self, strength=0.45):
+        cx, cy = self.w * 0.5, self.h * 0.48
+        max_d2 = cx * cx + cy * cy
+        buf = self.buf
+        w = self.w
+        for y in range(self.h):
+            dy = y - cy
+            dy2 = dy * dy
+            row_off = y * w
+            for x in range(w):
+                dx = x - cx
+                t = (dx * dx + dy2) / max_d2
+                if t > 0.35:
+                    k = min(1.0, (t - 0.35) / 0.65)
+                    dark = 1.0 - strength * k * k
+                    idx = (row_off + x) * 3
+                    buf[idx] = int(buf[idx] * dark)
+                    buf[idx + 1] = int(buf[idx + 1] * dark)
+                    buf[idx + 2] = int(buf[idx + 2] * dark)
+
+    def circle(self, cx, cy, r, fill, outline=None, stroke=0, alpha=1.0):
+        outer_r = r + (stroke * 0.5 if outline and stroke > 0 else 0.0)
+        x0 = max(0, int(cx - outer_r - 2))
+        x1 = min(self.w, int(cx + outer_r + 3))
+        y0 = max(0, int(cy - outer_r - 2))
+        y1 = min(self.h, int(cy + outer_r + 3))
+        w = self.w
+        has_stroke = outline is not None and stroke > 0
+        inner_r = r - stroke * 0.5 if has_stroke else r
+
+        for y in range(y0, y1):
+            dy = y - cy
+            row_off = y * w
+            for x in range(x0, x1):
+                dx = x - cx
+                dist = math.hypot(dx, dy)
+                if dist > outer_r + 1.0:
+                    continue
+                idx = (row_off + x) * 3
+                if has_stroke:
+                    a_out = min(1.0, max(0.0, outer_r + 0.5 - dist)) * alpha
+                    if dist <= inner_r - 0.5:
+                        self._blend_idx(idx, fill[0], fill[1], fill[2], alpha)
+                    elif dist <= inner_r + 0.5:
+                        t = inner_r + 0.5 - dist
+                        col = lerp_color(outline, fill, t)
+                        self._blend_idx(idx, col[0], col[1], col[2], a_out)
+                    else:
+                        self._blend_idx(idx, outline[0], outline[1], outline[2], a_out)
+                else:
+                    a = min(1.0, max(0.0, outer_r + 0.5 - dist)) * alpha
+                    self._blend_idx(idx, fill[0], fill[1], fill[2], a)
+
+    def ellipse(self, cx, cy, rx, ry, fill, outline=None, stroke=0, angle_deg=0.0, alpha=1.0):
+        has_stroke = outline is not None and stroke > 0
+        pad = stroke * 0.5 + 3.0
+        max_r = max(rx, ry) + pad
+        x0 = max(0, int(cx - max_r))
+        x1 = min(self.w, int(cx + max_r) + 1)
+        y0 = max(0, int(cy - max_r))
+        y1 = min(self.h, int(cy + max_r) + 1)
+        rad = math.radians(-angle_deg)
+        ca, sa = math.cos(rad), math.sin(rad)
+        inv_rx2 = 1.0 / (rx * rx)
+        inv_ry2 = 1.0 / (ry * ry)
+        half_s = stroke * 0.5 if has_stroke else 0.0
+        w = self.w
+
+        for y in range(y0, y1):
+            dy = y - cy
+            row_off = y * w
+            for x in range(x0, x1):
+                dx = x - cx
+                lx = dx * ca - dy * sa
+                ly = dx * sa + dy * ca
+                k0 = math.sqrt(lx * lx * inv_rx2 + ly * ly * inv_ry2)
+                if k0 < 1e-6:
+                    sd = -min(rx, ry)
+                else:
+                    gx = lx * inv_rx2
+                    gy = ly * inv_ry2
+                    g_len = math.hypot(gx, gy)
+                    sd = (k0 - 1.0) / g_len if g_len > 1e-6 else -min(rx, ry)
+                if sd > half_s + 1.0:
+                    continue
+                idx = (row_off + x) * 3
+                if has_stroke:
+                    a_out = min(1.0, max(0.0, half_s + 0.5 - sd)) * alpha
+                    if sd <= -half_s - 0.5:
+                        self._blend_idx(idx, fill[0], fill[1], fill[2], alpha)
+                    elif sd <= -half_s + 0.5:
+                        t = (-half_s + 0.5) - sd
+                        col = lerp_color(outline, fill, t)
+                        self._blend_idx(idx, col[0], col[1], col[2], a_out)
+                    else:
+                        self._blend_idx(idx, outline[0], outline[1], outline[2], a_out)
+                else:
+                    a = min(1.0, max(0.0, 0.5 - sd)) * alpha
+                    self._blend_idx(idx, fill[0], fill[1], fill[2], a)
+
+    def round_rect(self, x, y, w_box, h_box, radius, fill, outline=None, stroke=0, angle_deg=0.0, alpha=1.0):
+        cx = x + w_box * 0.5
+        cy = y + h_box * 0.5
+        hw = max(0.0, w_box * 0.5 - radius)
+        hh = max(0.0, h_box * 0.5 - radius)
+        has_stroke = outline is not None and stroke > 0
+        half_s = stroke * 0.5 if has_stroke else 0.0
+        bound = math.hypot(w_box * 0.5, h_box * 0.5) + half_s + 3.0
+        x0 = max(0, int(cx - bound))
+        x1 = min(self.w, int(cx + bound) + 1)
+        y0 = max(0, int(cy - bound))
+        y1 = min(self.h, int(cy + bound) + 1)
+        rad = math.radians(-angle_deg)
+        ca, sa = math.cos(rad), math.sin(rad)
+        cw = self.w
+
+        for py in range(y0, y1):
+            dy = py - cy
+            row_off = py * cw
+            for px in range(x0, x1):
+                dx = px - cx
+                lx = abs(dx * ca - dy * sa) - hw
+                ly = abs(dx * sa + dy * ca) - hh
+                qx = max(lx, 0.0)
+                qy = max(ly, 0.0)
+                sd = math.hypot(qx, qy) + min(max(lx, ly), 0.0) - radius
+                if sd > half_s + 1.0:
+                    continue
+                idx = (row_off + px) * 3
+                if has_stroke:
+                    a_out = min(1.0, max(0.0, half_s + 0.5 - sd)) * alpha
+                    if sd <= -half_s - 0.5:
+                        self._blend_idx(idx, fill[0], fill[1], fill[2], alpha)
+                    elif sd <= -half_s + 0.5:
+                        t = (-half_s + 0.5) - sd
+                        col = lerp_color(outline, fill, t)
+                        self._blend_idx(idx, col[0], col[1], col[2], a_out)
+                    else:
+                        self._blend_idx(idx, outline[0], outline[1], outline[2], a_out)
+                else:
+                    a = min(1.0, max(0.0, 0.5 - sd)) * alpha
+                    self._blend_idx(idx, fill[0], fill[1], fill[2], a)
+
+    def capsule(self, x1, y1, x2, y2, radius, color, alpha=1.0):
+        x0 = max(0, int(min(x1, x2) - radius - 2))
+        xm = min(self.w, int(max(x1, x2) + radius + 3))
+        y0 = max(0, int(min(y1, y2) - radius - 2))
+        ym = min(self.h, int(max(y1, y2) + radius + 3))
+        vx, vy = x2 - x1, y2 - y1
+        len2 = vx * vx + vy * vy
+        w = self.w
+
+        for y in range(y0, ym):
+            py = y - y1
+            row_off = y * w
+            for x in range(x0, xm):
+                px = x - x1
+                if len2 > 1e-6:
+                    t = max(0.0, min(1.0, (px * vx + py * vy) / len2))
+                else:
+                    t = 0.0
+                dx = px - vx * t
+                dy = py - vy * t
+                dist = math.hypot(dx, dy)
+                if dist <= radius + 0.5:
+                    a = min(1.0, max(0.0, radius + 0.5 - dist)) * alpha
+                    self._blend_idx((row_off + x) * 3, color[0], color[1], color[2], a)
+
+    def polyline(self, pts, width, color, closed=False, alpha=1.0):
+        r = width * 0.5
+        n = len(pts)
+        limit = n if closed else n - 1
+        for i in range(limit):
+            p1 = pts[i]
+            p2 = pts[(i + 1) % n]
+            self.capsule(p1[0], p1[1], p2[0], p2[1], r, color, alpha=alpha)
+
+    def polygon(self, pts, fill, outline=None, stroke=0, alpha=1.0):
+        if len(pts) < 3:
+            return
+        ys = [p[1] for p in pts]
+        y_min = max(0, int(math.floor(min(ys))))
+        y_max = min(self.h - 1, int(math.ceil(max(ys))))
+        n = len(pts)
+        w = self.w
+        r, g, b = fill
+
+        for y in range(y_min, y_max + 1):
+            sy = y + 0.5
+            xs = []
+            for i in range(n):
+                x1, y1 = pts[i]
+                x2, y2 = pts[(i + 1) % n]
+                if (y1 <= sy < y2) or (y2 <= sy < y1):
+                    x_int = x1 + (sy - y1) * (x2 - x1) / (y2 - y1)
+                    xs.append(x_int)
+            xs.sort()
+            row_off = y * w
+            for i in range(0, len(xs) - 1, 2):
+                xa = max(0, int(math.floor(xs[i])))
+                xb = min(w - 1, int(math.ceil(xs[i + 1])))
+                for x in range(xa, xb + 1):
+                    self._blend_idx((row_off + x) * 3, r, g, b, alpha)
+
+        if outline is not None and stroke > 0:
+            self.polyline(pts, stroke, outline, closed=True, alpha=alpha)
+
+    def arc(self, cx, cy, rx, ry, start_deg, end_deg, width, color, steps=28, alpha=1.0):
+        pts = []
+        for i in range(steps + 1):
+            a = math.radians(start_deg + (end_deg - start_deg) * (i / steps))
+            pts.append((cx + math.cos(a) * rx, cy + math.sin(a) * ry))
+        self.polyline(pts, width, color, closed=False, alpha=alpha)
+
+
+FONT_5X7 = {
+    "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
+    "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+    "2": ["01110", "10001", "00001", "00110", "01000", "10000", "11111"],
+    "3": ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
+    "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+    "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
+    "6": ["01110", "10000", "11110", "10001", "10001", "10001", "01110"],
+    "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+    "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+    "9": ["01110", "10001", "10001", "01111", "00001", "00001", "01110"],
+    ":": ["00000", "00100", "00100", "00000", "00100", "00100", "00000"],
+    "!": ["00100", "00100", "00100", "00100", "00100", "00000", "00100"],
+    "°": ["01100", "10010", "01100", "00000", "00000", "00000", "00000"],
+    "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+    "D": ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+    "F": ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+    "I": ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
+    "K": ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
+    "L": ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+    "M": ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+    "N": ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+    "Q": ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
+    " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
+}
+
+
+def draw_bitmap_text(cv, text, x, y, scale, color, shadow=None, spacing=1, alpha=1.0):
+    cursor_x = x
+    for ch in text:
+        glyph = FONT_5X7.get(ch.upper(), FONT_5X7[" "])
+        for row_i, row in enumerate(glyph):
+            for col_i, bit in enumerate(row):
+                if bit == "1":
+                    px = cursor_x + col_i * scale
+                    py = y + row_i * scale
+                    if shadow is not None:
+                        cv.round_rect(
+                            px + scale * 0.35, py + scale * 0.35, scale, scale, scale * 0.15, shadow, alpha=alpha
+                        )
+                    cv.round_rect(px, py, scale, scale, scale * 0.15, color, alpha=alpha)
+        cursor_x += (5 + spacing) * scale
+
+
+def draw_suit(cv, cx, cy, size, suit, angle_deg, color):
+    """Draw crisp playing-card suit symbols (spade, heart, diamond, club)."""
+    def rpt(dx, dy):
+        return rot_pt(cx + dx * size, cy + dy * size, cx, cy, angle_deg)
+
+    if suit == "diamond":
+        pts = [rpt(0, -1.0), rpt(0.75, 0), rpt(0, 1.0), rpt(-0.75, 0)]
+        cv.polygon(pts, color)
+    elif suit == "heart":
+        c1 = rpt(-0.42, -0.30)
+        c2 = rpt(0.42, -0.30)
+        cv.circle(c1[0], c1[1], size * 0.48, color)
+        cv.circle(c2[0], c2[1], size * 0.48, color)
+        pts = [rpt(-0.86, -0.14), rpt(0.86, -0.14), rpt(0, 0.95)]
+        cv.polygon(pts, color)
+    elif suit == "spade":
+        c1 = rpt(-0.40, 0.22)
+        c2 = rpt(0.40, 0.22)
+        cv.circle(c1[0], c1[1], size * 0.44, color)
+        cv.circle(c2[0], c2[1], size * 0.44, color)
+        pts = [rpt(0, -0.95), rpt(0.82, 0.12), rpt(-0.82, 0.12)]
+        cv.polygon(pts, color)
+        stem = [rpt(-0.18, 0.25), rpt(0.18, 0.25), rpt(0.32, 0.95), rpt(-0.32, 0.95)]
+        cv.polygon(stem, color)
+    elif suit == "club":
+        for dx, dy in [(0, -0.45), (-0.45, 0.20), (0.45, 0.20)]:
+            p = rpt(dx, dy)
+            cv.circle(p[0], p[1], size * 0.42, color)
+        stem = [rpt(-0.16, 0.18), rpt(0.16, 0.18), rpt(0.30, 0.95), rpt(-0.30, 0.95)]
+        cv.polygon(stem, color)
+
+
+def draw_card(cv, cx, cy, w_c, h_c, angle_deg, rank=None, suit="spade", face_down=False):
+    """Draw a playing card with drop shadow, crisp rank, and real suit icon."""
+    # Contact shadow.
+    cv.round_rect(
+        cx - w_c * 0.5 + 4, cy - h_c * 0.5 + 7, w_c, h_c, 8, (8, 20, 14), angle_deg=angle_deg, alpha=0.45
     )
-    draw_chip_stack(
-        draw,
-        tx + 242,
-        ty + 70,
-        7,
-        (42, 104, 212),
-        color_stripe=(250, 248, 240),
-        rx=42,
-        ry=15,
-        step=15,
-        lean_dx=-1.3,
+    if face_down:
+        cv.round_rect(
+            cx - w_c * 0.5, cy - h_c * 0.5, w_c, h_c, 8, (240, 238, 228), outline=OUTLINE, stroke=4, angle_deg=angle_deg
+        )
+        cv.round_rect(
+            cx - w_c * 0.38, cy - h_c * 0.40, w_c * 0.76, h_c * 0.80, 4, (175, 42, 48), angle_deg=angle_deg
+        )
+        return
+
+    cv.round_rect(
+        cx - w_c * 0.5, cy - h_c * 0.5, w_c, h_c, 8, (250, 247, 238), outline=OUTLINE, stroke=4, angle_deg=angle_deg
     )
+    suit_col = (212, 36, 44) if suit in ("heart", "diamond") else (22, 26, 38)
+    # Center suit pip.
+    px, py = rot_pt(cx, cy + h_c * 0.08, cx, cy, angle_deg)
+    draw_suit(cv, px, py, w_c * 0.22, suit, angle_deg, suit_col)
+    if rank:
+        rx, ry = rot_pt(cx - w_c * 0.30, cy - h_c * 0.35, cx, cy, angle_deg)
+        draw_bitmap_text(cv, rank, rx - 5, ry - 5, scale=2.2, color=suit_col, spacing=1)
 
-    # 4. Front/side characters
-    draw_pickle_character(draw, 395, 1250)
-    draw_sausage_character(draw, 1650, 1250)
+
+def draw_fridge_background(cv):
+    """Draw the cold fridge interior, upper glass shelf with props, and warm overhead bulb."""
+    # Deep cool fridge gradient.
+    cv.fill_gradient_v(0, H, (24, 42, 74), (10, 16, 30))
+
+    # Back wall & side wall perspective.
+    cv.polygon([(0, 0), (132, 112), (132, 650), (0, 770)], (18, 30, 56))
+    cv.polygon([(W, 0), (W - 132, 112), (W - 132, 650), (W, 770)], (18, 30, 56))
+    cv.polygon([(0, 0), (W, 0), (W - 132, 112), (132, 112)], (34, 54, 92))
+    # Subtle horizontal fridge back ridges.
+    for ry in (155, 210, 325, 380):
+        cv.polyline([(134, ry), (W - 134, ry)], 3, (30, 48, 82), alpha=0.6)
+    cv.polyline([(132, 112), (W - 132, 112)], 5, (56, 82, 128))
+    cv.polyline([(132, 112), (132, 650)], 5, (48, 70, 112))
+    cv.polyline([(W - 132, 112), (W - 132, 650)], 5, (48, 70, 112))
+
+    # --- Upper shelf props (recessed, cool-lit) ---
+    # Milk carton (left).
+    cv.round_rect(152, 158, 66, 102, 5, (195, 214, 236), outline=(22, 34, 58), stroke=4, alpha=0.68)
+    cv.polygon([(152, 158), (185, 128), (218, 158)], (215, 228, 245), outline=(22, 34, 58), stroke=4, alpha=0.68)
+    cv.round_rect(162, 186, 46, 38, 4, (58, 112, 178), alpha=0.72)
+
+    # Ketchup & mustard bottles.
+    cv.round_rect(236, 172, 44, 88, 14, (162, 46, 52), outline=(22, 34, 58), stroke=4, alpha=0.72)
+    cv.polygon([(250, 172), (258, 145), (266, 172)], (185, 56, 60), outline=(22, 34, 58), stroke=3, alpha=0.72)
+    cv.round_rect(290, 182, 40, 78, 12, (198, 162, 48), outline=(22, 34, 58), stroke=4, alpha=0.72)
+    cv.polygon([(304, 182), (310, 158), (316, 182)], (215, 178, 60), outline=(22, 34, 58), stroke=3, alpha=0.72)
+
+    # Empty pickle jar (center-left, lid off, right in the light!).
+    cv.round_rect(356, 178, 56, 80, 12, (74, 122, 128), outline=(22, 34, 58), stroke=4, alpha=0.68)
+    cv.round_rect(364, 208, 40, 38, 4, (54, 142, 72), alpha=0.55)
+    # Jar lid resting beside it.
+    cv.round_rect(418, 244, 44, 14, 4, (175, 142, 62), outline=(22, 34, 58), stroke=3, alpha=0.75)
+
+    # Open egg carton (right-center, missing eggs!).
+    cv.round_rect(608, 218, 102, 42, 8, (148, 158, 178), outline=(22, 34, 58), stroke=4, alpha=0.72)
+    for ex in (626, 650, 674):
+        cv.ellipse(ex, 220, 11, 14, (220, 214, 198), outline=(22, 34, 58), stroke=3, alpha=0.72)
+    # Empty egg slot at 696!
+    cv.ellipse(696, 222, 10, 8, (88, 98, 118), alpha=0.75)
+
+    # Glass shelf with cool specular edge.
+    cv.round_rect(114, 258, W - 228, 18, 6, (72, 116, 164), outline=(26, 44, 74), stroke=4)
+    cv.round_rect(128, 261, W - 256, 5, 2, (165, 218, 255), alpha=0.60)
+    # Tiny frost / condensation droplets on shelf edge.
+    for fx, fy, fr in [(170, 278, 3), (260, 279, 4), (490, 278, 3), (710, 279, 4), (840, 278, 3)]:
+        cv.circle(fx, fy, fr, (185, 232, 255), alpha=0.55)
+
+    # Warm overhead fridge bulb light cone.
+    cv.polygon([(452, 68), (572, 68), (970, 810), (54, 810)], (255, 232, 155), alpha=0.12)
+    cv.polygon([(474, 68), (550, 68), (820, 790), (204, 790)], (255, 240, 180), alpha=0.09)
+    cv.radial_glow(512, 85, 520, (255, 228, 135), strength=0.40, additive=True)
+    cv.radial_glow(512, 430, 400, (255, 220, 130), strength=0.16, additive=True)
+
+    # Cool blue fridge bounce light on left/right walls.
+    cv.radial_glow(95, 520, 260, (65, 145, 245), strength=0.22, additive=True)
+    cv.radial_glow(929, 520, 260, (65, 145, 245), strength=0.22, additive=True)
+
+    # Fridge ceiling bulb fixture.
+    cv.round_rect(436, 10, 152, 36, 14, (78, 94, 128), outline=OUTLINE, stroke=6)
+    cv.ellipse(512, 62, 44, 34, (255, 248, 205), outline=OUTLINE, stroke=6)
+    cv.ellipse(503, 54, 20, 13, (255, 255, 252), alpha=0.9)
+    cv.radial_glow(512, 62, 145, (255, 244, 175), strength=0.60, additive=True)
 
 
-def draw_crisper_drawer(img):
-    """Draw bottom crisper drawer with translucent front and two sleeping carrots under a lettuce blanket."""
-    draw = ImageDraw.Draw(img)
-    dx0, dy0, dx1, dy1 = 165, 1620, W - 165, 1995
+def draw_clock_3am(cv):
+    """Draw a sleek fridge thermostat/digital clock showing 3:00 AM and 37°F."""
+    bx, by, bw, bh = 740, 34, 248, 114
+    cv.round_rect(bx, by, bw, bh, 18, (205, 218, 238), outline=OUTLINE, stroke=6)
+    cv.round_rect(bx + 10, by + 10, bw - 20, bh - 20, 12, (14, 18, 30), outline=OUTLINE, stroke=4)
+    cv.radial_glow(bx + bw * 0.46, by + bh * 0.45, 90, (255, 65, 55), strength=0.35, additive=True)
+    draw_bitmap_text(cv, "3:00", bx + 20, by + 22, scale=6.5, color=(255, 86, 70), shadow=(85, 18, 18), spacing=1)
+    draw_bitmap_text(cv, "AM", bx + 178, by + 48, scale=2.8, color=(255, 175, 115), spacing=1)
+    # Fridge temp readout at bottom of display.
+    draw_bitmap_text(cv, "37°F", bx + 154, by + 80, scale=2.3, color=(95, 215, 255), spacing=1)
 
-    # 1. Dark cool interior cavity of the crisper drawer
-    draw_outlined_round_rect(draw, (dx0, dy0, dx1, dy1), radius=26, fill=(44, 66, 98), outline=OUTLINE, width=OUT_W_THICK)
-    draw_outlined_round_rect(draw, (dx0 + 18, dy0 + 22, dx1 - 18, dy1 - 18), radius=18, fill=(56, 82, 118), outline=(32, 48, 74), width=5)
 
-    # 2. Helper to draw a sleeping carrot lying horizontally (head left, tip right)
-    def draw_carrot(cx, cy, tilt_deg, snoring=False):
-        # Leafy green carrot top on the left
-        leaf_strokes = [
-            [(cx - 175, cy), (cx - 245, cy - 38)],
-            [(cx - 175, cy), (cx - 258, cy - 2)],
-            [(cx - 175, cy), (cx - 238, cy + 36)],
-        ]
-        for pts in leaf_strokes:
-            rpts = [rot_pt(x, y, cx, cy, tilt_deg) for x, y in pts]
-            draw.line(rpts, fill=OUTLINE, width=24, joint="curve")
-            draw.line(rpts, fill=(56, 178, 72), width=12, joint="curve")
+def draw_poker_table(cv):
+    """Draw the green felt poker table with warm center spotlight and cool rim highlights."""
+    # Deep floor/shelf shadow under table.
+    cv.ellipse(512, 815, 490, 242, (6, 10, 20), alpha=0.72)
+    # Mahogany padded rail.
+    cv.ellipse(512, 760, 476, 236, (94, 34, 28), outline=OUTLINE, stroke=10)
+    cv.ellipse(512, 752, 462, 224, (128, 48, 36))
+    # Subtle warm highlight along back rim & cool highlight on front rim.
+    cv.arc(512, 744, 444, 206, 205, 335, 6, (182, 84, 62), alpha=0.55)
+    cv.arc(512, 756, 446, 212, 25, 155, 6, (95, 155, 225), alpha=0.28)
+    # Green felt.
+    cv.ellipse(512, 754, 424, 194, (22, 92, 50), outline=OUTLINE, stroke=8)
+    # Warm pool of light from overhead fridge bulb.
+    cv.ellipse(512, 738, 305, 134, (34, 134, 70), alpha=0.72)
+    cv.ellipse(512, 725, 190, 82, (48, 158, 84), alpha=0.45)
+    cv.radial_glow(512, 685, 270, (255, 236, 165), strength=0.16, additive=True)
 
-        # Tapered plump carrot body
-        body = [
-            (cx - 165, cy - 46),
-            (cx - 80, cy - 54),
-            (cx + 185, cy - 22),
-            (cx + 220, cy),
-            (cx + 185, cy + 24),
-            (cx - 80, cy + 54),
-            (cx - 165, cy + 46),
-            (cx - 185, cy),
-        ]
-        rbody = [rot_pt(x, y, cx, cy, tilt_deg) for x, y in body]
-        draw_outlined_poly(draw, rbody, fill=(246, 132, 34), outline=OUTLINE, width=OUT_W_MED)
 
-        # Warm highlight & carrot crease lines
-        hl = [rot_pt(cx - 140, cy - 28, cx, cy, tilt_deg), rot_pt(cx + 40, cy - 22, cx, cy, tilt_deg)]
-        draw.line(hl, fill=(255, 176, 86), width=10)
-        for ox, oy0, oy1 in [(-55, -42, -16), (25, 16, 40)]:
-            p_a = rot_pt(cx + ox, cy + oy0, cx, cy, tilt_deg)
-            p_b = rot_pt(cx + ox - 4, cy + oy1, cx, cy, tilt_deg)
-            draw.line([p_a, p_b], fill=(196, 86, 16), width=6)
+def draw_chip_stack(cv, cx, cy, count, palette, radius=24):
+    # Stack contact shadow on felt.
+    cv.ellipse(cx + 5, cy + 5, radius + 3, radius * 0.48, (8, 22, 14), alpha=0.55)
+    for i in range(count):
+        y = cy - i * 8.5
+        col, stripe = palette[i % len(palette)]
+        cv.ellipse(cx, y, radius, radius * 0.45, col, outline=OUTLINE, stroke=3.5)
+        cv.ellipse(cx, y - 0.5, radius * 0.58, radius * 0.23, stripe)
+        cv.ellipse(cx, y - 0.5, radius * 0.34, radius * 0.13, col)
 
-        # Closed peaceful sleeping eyes
-        for ex in (-126, -78):
-            e_center = rot_pt(cx + ex, cy - 6, cx, cy, tilt_deg)
-            draw.arc(
-                (e_center[0] - 16, e_center[1] - 10, e_center[0] + 16, e_center[1] + 14),
-                start=15,
-                end=165,
-                fill=OUTLINE,
-                width=7,
-            )
 
-        # Mouth: snoring O-mouth on snoring carrot, content smile on the other
-        m_pos = rot_pt(cx - 102, cy + 20, cx, cy, tilt_deg)
-        if snoring:
-            draw_outlined_ellipse(draw, (m_pos[0] - 13, m_pos[1] - 14, m_pos[0] + 13, m_pos[1] + 14), fill=(88, 28, 32), outline=OUTLINE, width=5)
-        else:
-            draw.arc((m_pos[0] - 14, m_pos[1] - 10, m_pos[0] + 14, m_pos[1] + 10), start=15, end=165, fill=OUTLINE, width=6)
+def draw_pickle(cv):
+    """Cool gherkin pickle on the left, sunglasses reflecting an Ace, holding pocket Aces."""
+    cx, cy = 188, 520
+    # Contact shadow on table rim/felt.
+    cv.ellipse(cx + 12, cy + 128, 76, 26, (8, 18, 14), alpha=0.58)
 
-    # Back carrot (snoring) and front carrot
-    draw_carrot(790, 1755, tilt_deg=-3, snoring=True)
-    draw_carrot(850, 1865, tilt_deg=2, snoring=False)
+    # Smoothly rounded curved pickle silhouette (horizontal tangents at top & bottom).
+    body_pts = (
+        bezier_pts((cx - 8, cy - 130), (cx + 42, cy - 130), (cx + 68, cy - 30), (cx + 58, cy + 45), 14)
+        + bezier_pts((cx + 58, cy + 45), (cx + 52, cy + 105), (cx + 38, cy + 134), (cx + 12, cy + 134), 10)
+        + bezier_pts((cx + 12, cy + 134), (cx - 26, cy + 134), (cx - 64, cy + 65), (cx - 62, cy - 15), 14)
+        + bezier_pts((cx - 62, cy - 15), (cx - 60, cy - 100), (cx - 46, cy - 130), (cx - 8, cy - 130), 10)
+    )
+    cv.polygon(body_pts, (62, 154, 52), outline=OUTLINE, stroke=9)
+    # Inner highlight strictly inside the pickle body.
+    cv.ellipse(cx - 24, cy - 18, 15, 76, (118, 212, 92), angle_deg=-6, alpha=0.62)
+    cv.ellipse(cx + 22, cy - 58, 9, 36, (165, 236, 118), angle_deg=6, alpha=0.42)
 
-    # 3. Lettuce leaf blanket tucked over both carrots
-    blanket_pts = [
-        (885, 1705),
-        (980, 1688),
-        (1085, 1702),
-        (1195, 1684),
-        (1310, 1706),
-        (1420, 1690),
-        (1535, 1718),
-        (1605, 1785),
-        (1585, 1865),
-        (1515, 1922),
-        (1390, 1936),
-        (1255, 1920),
-        (1130, 1938),
-        (1005, 1922),
-        (890, 1932),
-        (855, 1875),
-        (878, 1815),
-        (852, 1755),
-    ]
-    draw_outlined_poly(draw, blanket_pts, fill=(98, 202, 82), outline=OUTLINE, width=OUT_W_MED)
-    # Lighter ruffled lettuce fold & veins
-    draw.line([(878, 1750), (960, 1720), (1080, 1735), (1200, 1718), (1330, 1738), (1460, 1724)], fill=(154, 236, 126), width=12, joint="curve")
-    for vx0, vy0, vx1, vy1 in [
-        (1010, 1795, 1260, 1768),
-        (1030, 1858, 1340, 1838),
-        (1240, 1882, 1505, 1855),
+    # Pickle bumps with highlight.
+    for bx, by, br in [
+        (cx - 40, cy - 52, 9),
+        (cx + 42, cy - 28, 9),
+        (cx - 44, cy + 32, 10),
+        (cx + 42, cy + 48, 9),
+        (cx + 24, cy + 94, 8),
     ]:
-        draw.line([(vx0, vy0), (vx1, vy1)], fill=(64, 158, 56), width=7)
+        cv.circle(bx, by, br, (46, 124, 40), outline=OUTLINE, stroke=3.5)
+        cv.circle(bx - 2, by - 2, br * 0.35, (116, 204, 88), alpha=0.7)
 
-    # Small "Zzz" from the snoring carrot tucked cleanly inside the drawer
-    draw_z(draw, 705, 1712, 18, outline_w=8, fill_w=4)
-    draw_z(draw, 732, 1682, 22, outline_w=8, fill_w=4)
-    draw_z(draw, 764, 1648, 27, outline_w=9, fill_w=4)
+    # Cocky raised eyebrow above sunglasses.
+    cv.polyline([(cx + 14, cy - 82), (cx + 46, cy - 88)], 5.5, OUTLINE)
 
-    # 4. Translucent frosted plastic drawer front overlay
-    front = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    fd = ImageDraw.Draw(front)
-    fd.rounded_rectangle((dx0, dy0, dx1, dy1), radius=26, fill=(182, 224, 248, 102))
-    # Diagonal frosted plastic sheen streaks
-    fd.polygon([(380, dy0 + 14), (520, dy0 + 14), (360, dy1 - 14), (220, dy1 - 14)], fill=(255, 255, 255, 58))
-    fd.polygon([(1260, dy0 + 14), (1380, dy0 + 14), (1220, dy1 - 14), (1100, dy1 - 14)], fill=(255, 255, 255, 48))
-    # Top plastic rim highlight
-    fd.rounded_rectangle((dx0 + 4, dy0 + 4, dx1 - 4, dy0 + 44), radius=18, fill=(212, 240, 255, 165))
-    fd.line([(dx0 + 24, dy0 + 10), (dx1 - 24, dy0 + 10)], fill=(250, 254, 255, 225), width=6)
-    # Molded recessed handle in top-center of drawer front
-    hx0, hy0, hx1, hy1 = W // 2 - 195, dy0 + 44, W // 2 + 195, dy0 + 96
-    fd.rounded_rectangle((hx0, hy0, hx1, hy1), radius=18, fill=(145, 198, 232, 190), outline=OUTLINE, width=OUT_W_MED)
-    fd.line([(hx0 + 22, hy0 + 12), (hx1 - 22, hy0 + 12)], fill=(242, 250, 255, 220), width=6)
-    # Crisp outer drawer border
-    fd.rounded_rectangle((dx0, dy0, dx1, dy1), radius=26, outline=OUTLINE, width=OUT_W_THICK)
-    img.alpha_composite(front)
+    # Sleek dark sunglasses.
+    cv.round_rect(cx - 56, cy - 68, 52, 32, 9, (16, 20, 32), outline=OUTLINE, stroke=5, angle_deg=-5)
+    cv.round_rect(cx + 6, cy - 72, 52, 32, 9, (16, 20, 32), outline=OUTLINE, stroke=5, angle_deg=-5)
+    cv.polyline([(cx - 6, cy - 56), (cx + 8, cy - 57)], 7, OUTLINE)
+    # Glare + tiny red Ace reflection in lens!
+    cv.polyline([(cx - 45, cy - 60), (cx - 30, cy - 44)], 4.5, (210, 240, 255))
+    cv.polyline([(cx + 17, cy - 64), (cx + 32, cy - 48)], 4.5, (210, 240, 255))
+    cv.round_rect(cx + 36, cy - 63, 12, 16, 2, (245, 240, 225), angle_deg=8, alpha=0.75)
+
+    # Cool lopsided smirk.
+    cv.arc(cx + 6, cy - 16, 24, 12, 15, 145, 5.5, OUTLINE)
+    cv.arc(cx + 28, cy - 16, 6, 6, -30, 60, 4, OUTLINE)
+
+    # Left arm resting casually on table rim; right arm holding pocket Aces.
+    arm_l = bezier_pts((cx - 46, cy + 28), (cx - 82, cy + 72), (cx - 65, cy + 115), (cx - 34, cy + 118), 12)
+    cv.polyline(arm_l, 18, OUTLINE)
+    cv.polyline(arm_l, 10, (62, 154, 52))
+    cv.circle(cx - 34, cy + 118, 11, (62, 154, 52), outline=OUTLINE, stroke=4.5)
+
+    arm_r = bezier_pts((cx + 46, cy + 22), (cx + 76, cy + 38), (cx + 88, cy + 52), (cx + 98, cy + 54), 10)
+    cv.polyline(arm_r, 18, OUTLINE)
+    cv.polyline(arm_r, 10, (62, 154, 52))
+    draw_card(cv, cx + 104, cy + 48, 46, 66, -12, rank="A", suit="spade")
+    draw_card(cv, cx + 124, cy + 54, 46, 66, 8, rank="A", suit="heart")
+
+
+def draw_cheese(cv):
+    """Sweating Swiss cheese wedge in center-left with clean face placement and recessed holes."""
+    # Contact shadow on table.
+    cv.ellipse(402, 578, 72, 22, (8, 18, 14), alpha=0.58)
+
+    # Clean wedge geometry: wide front face facing viewer, 3D top & right side.
+    front_pts = [(328, 412), (452, 418), (446, 562), (334, 534)]
+    top_pts = [(328, 412), (412, 344), (484, 366), (452, 418)]
+    right_pts = [(452, 418), (484, 366), (476, 498), (446, 562)]
+
+    cv.polygon(right_pts, (206, 134, 22), outline=OUTLINE, stroke=8)
+    cv.polygon(top_pts, (255, 222, 82), outline=OUTLINE, stroke=8)
+    cv.polygon(front_pts, (248, 186, 42), outline=OUTLINE, stroke=8)
+
+    # 3D Swiss cheese holes (with inner shadow crescent).
+    for hx, hy, hr, col in [
+        (410, 376, 12, (226, 154, 28)),
+        (445, 384, 8, (226, 154, 28)),
+        (356, 502, 12, (194, 124, 20)),
+        (426, 526, 11, (194, 124, 20)),
+        (465, 444, 9, (168, 102, 16)),
+    ]:
+        cv.circle(hx, hy, hr, col, outline=OUTLINE, stroke=3.5)
+        cv.arc(hx - 1, hy - 1, hr * 0.65, hr * 0.65, 190, 340, 3, (148, 86, 14), alpha=0.7)
+
+    # Nervous wide bloodshot eyes (cleanly centered on front face!).
+    cv.circle(372, 452, 15, (252, 252, 255), outline=OUTLINE, stroke=4.5)
+    cv.circle(412, 456, 15, (252, 252, 255), outline=OUTLINE, stroke=4.5)
+    # Pinpoint stressed pupils looking right toward the sausage's all-in!
+    cv.circle(378, 453, 4.5, OUTLINE)
+    cv.circle(418, 457, 4.5, OUTLINE)
+    # Worried angled eyebrows.
+    cv.polyline([(356, 434), (382, 426)], 5, OUTLINE)
+    cv.polyline([(402, 428), (428, 438)], 5, OUTLINE)
+
+    # Wavy grimacing mouth.
+    cv.polyline([(372, 490), (383, 483), (394, 492), (405, 484), (416, 490)], 5.5, OUTLINE)
+
+    # Flying blue sweat drops + shine.
+    for sx, sy, sr in [(314, 396, 10), (492, 348, 11), (498, 418, 9), (306, 454, 8)]:
+        cv.polygon([(sx, sy - sr * 1.7), (sx - sr, sy), (sx + sr, sy)], (86, 198, 255), outline=OUTLINE, stroke=3.5)
+        cv.circle(sx, sy + 2, sr, (86, 198, 255), outline=OUTLINE, stroke=3.5)
+        cv.circle(sx - 2.5, sy, sr * 0.35, (225, 248, 255))
+
+    # Trembling hands holding Q7.
+    draw_card(cv, 384, 574, 44, 62, -10, rank="Q", suit="club")
+    draw_card(cv, 410, 578, 44, 62, 10, rank="7", suit="diamond")
+
+
+def draw_egg(cv):
+    """Shocked cracked egg in center-right with tapered silhouette and oozing golden yolk."""
+    cx, cy = 598, 448
+    # Contact shadow.
+    cv.ellipse(cx, cy + 102, 66, 20, (8, 18, 14), alpha=0.55)
+
+    # Tapered egg contour (narrower top, rounder base).
+    egg_pts = (
+        bezier_pts((cx, cy - 92), (cx + 52, cy - 90), (cx + 76, cy + 8), (cx + 64, cy + 56), 16)
+        + bezier_pts((cx + 64, cy + 56), (cx + 50, cy + 94), (cx - 50, cy + 94), (cx - 64, cy + 56), 16)
+        + bezier_pts((cx - 64, cy + 56), (cx - 76, cy + 8), (cx - 52, cy - 90), (cx, cy - 92), 16)
+    )
+    cv.polygon(egg_pts, (248, 244, 232), outline=OUTLINE, stroke=9)
+    # Cool underside shadow & warm top-left highlight.
+    cv.ellipse(cx + 14, cy + 32, 44, 48, (212, 214, 218), alpha=0.55)
+    cv.ellipse(cx - 22, cy - 42, 16, 28, (255, 255, 250), angle_deg=22, alpha=0.7)
+
+    # Golden yolk oozing from top crack!
+    cv.ellipse(cx + 10, cy - 58, 28, 19, (255, 178, 28), outline=OUTLINE, stroke=5)
+    cv.ellipse(cx + 4, cy - 63, 12, 6, (255, 232, 140), alpha=0.85)
+    cv.circle(cx + 26, cy - 40, 8, (255, 178, 28), outline=OUTLINE, stroke=3.5)
+    # Jagged crack line.
+    cv.polyline(
+        [(cx - 46, cy - 46), (cx - 18, cy - 28), (cx + 2, cy - 48), (cx + 28, cy - 30), (cx + 50, cy - 48)],
+        6.5,
+        OUTLINE,
+    )
+    # Tiny flying shell chip!
+    cv.polygon([(cx + 58, cy - 78), (cx + 74, cy - 86), (cx + 68, cy - 66)], (248, 244, 232), outline=OUTLINE, stroke=3.5)
+
+    # Huge shocked eyes + raised eyebrows.
+    cv.polyline([(cx - 38, cy - 24), (cx - 12, cy - 28)], 5, OUTLINE)
+    cv.polyline([(cx + 12, cy - 28), (cx + 38, cy - 24)], 5, OUTLINE)
+    cv.circle(cx - 22, cy + 2, 17, (255, 255, 255), outline=OUTLINE, stroke=4.5)
+    cv.circle(cx + 22, cy + 2, 17, (255, 255, 255), outline=OUTLINE, stroke=4.5)
+    cv.circle(cx - 18, cy + 4, 4.5, OUTLINE)
+    cv.circle(cx + 26, cy + 4, 4.5, OUTLINE)
+
+    # Wide gaping 'O' mouth with tongue.
+    cv.ellipse(cx, cy + 42, 16, 22, (46, 20, 26), outline=OUTLINE, stroke=5.5)
+    cv.ellipse(cx, cy + 52, 10, 8, (224, 92, 92))
+
+    # Cards in hand.
+    draw_card(cv, cx - 22, cy + 108, 44, 62, -14, rank="K", suit="spade")
+    draw_card(cv, cx + 8, cy + 112, 44, 62, 12, rank="2", suit="heart")
+
+
+def draw_sausage(cv):
+    """Cocky grinning sausage on the right shoving a massive tower of chips all-in."""
+    cx, cy = 818, 512
+    # Contact shadow.
+    cv.ellipse(cx - 8, cy + 125, 78, 24, (8, 18, 14), alpha=0.58)
+
+    # Plump curved sausage body with smooth rounded ends.
+    body_pts = (
+        bezier_pts((cx + 20, cy - 126), (cx + 76, cy - 122), (cx + 88, cy - 15), (cx + 68, cy + 55), 14)
+        + bezier_pts((cx + 68, cy + 55), (cx + 48, cy + 118), (cx + 12, cy + 132), (cx - 16, cy + 128), 10)
+        + bezier_pts((cx - 16, cy + 128), (cx - 64, cy + 122), (cx - 76, cy + 25), (cx - 64, cy - 45), 14)
+        + bezier_pts((cx - 64, cy - 45), (cx - 52, cy - 115), (cx - 22, cy - 130), (cx + 20, cy - 126), 10)
+    )
+    cv.polygon(body_pts, (204, 72, 46), outline=OUTLINE, stroke=9)
+    # Glossy casing highlight + grill marks.
+    cv.ellipse(cx - 20, cy - 28, 18, 72, (242, 132, 96), angle_deg=14, alpha=0.75)
+    cv.arc(cx + 38, cy + 20, 18, 8, 140, 230, 5, (142, 42, 26), alpha=0.6)
+    cv.arc(cx + 32, cy + 46, 18, 8, 140, 230, 5, (142, 42, 26), alpha=0.6)
+    # Tied sausage casing knot at top.
+    cv.ellipse(cx + 22, cy - 128, 17, 11, (166, 52, 34), outline=OUTLINE, stroke=5.5, angle_deg=14)
+
+    # Half-lidded confident eyes + cocky brows.
+    cv.circle(cx - 20, cy - 48, 13, (255, 255, 255), outline=OUTLINE, stroke=4.5)
+    cv.circle(cx + 18, cy - 44, 13, (255, 255, 255), outline=OUTLINE, stroke=4.5)
+    cv.circle(cx - 24, cy - 47, 4.5, OUTLINE)
+    cv.circle(cx + 14, cy - 43, 4.5, OUTLINE)
+    # Smug eyelids.
+    cv.polygon([(cx - 34, cy - 62), (cx - 6, cy - 60), (cx - 6, cy - 52), (cx - 34, cy - 54)], (178, 58, 36), outline=OUTLINE, stroke=3)
+    cv.polygon([(cx + 4, cy - 58), (cx + 32, cy - 54), (cx + 32, cy - 46), (cx + 4, cy - 50)], (178, 58, 36), outline=OUTLINE, stroke=3)
+
+    # Huge confident toothy grin.
+    cv.polygon(
+        [(cx - 38, cy - 16), (cx + 28, cy - 6), (cx + 16, cy + 28), (cx - 30, cy + 20)],
+        (255, 252, 245),
+        outline=OUTLINE,
+        stroke=5.5,
+    )
+    cv.polyline([(cx - 12, cy - 12), (cx - 14, cy + 22)], 3.5, OUTLINE)
+    cv.polyline([(cx + 8, cy - 9), (cx + 5, cy + 25)], 3.5, OUTLINE)
+    # Cocky toothpick sticking out to the right!
+    cv.polyline([(cx + 22, cy + 16), (cx + 48, cy + 24)], 4, (242, 214, 148))
+
+    # Bent expressive arms with elbows pushing the all-in chip tower forward!
+    arm1 = bezier_pts((cx - 56, cy + 36), (cx - 102, cy + 56), (722, 668), (696, 725), 14)
+    cv.polyline(arm1, 20, OUTLINE)
+    cv.polyline(arm1, 12, (204, 72, 46))
+    cv.circle(696, 725, 14, (204, 72, 46), outline=OUTLINE, stroke=4.5)
+
+    arm2 = bezier_pts((cx - 24, cy + 78), (cx - 72, cy + 118), (708, 756), (674, 792), 14)
+    cv.polyline(arm2, 20, OUTLINE)
+    cv.polyline(arm2, 12, (204, 72, 46))
+    cv.circle(674, 792, 14, (204, 72, 46), outline=OUTLINE, stroke=4.5)
+
+    # Sausage's face-down hole cards on the felt (is he bluffing?).
+    draw_card(cv, cx - 22, cy + 148, 42, 58, -12, face_down=True)
+    draw_card(cv, cx + 6, cy + 152, 42, 58, 10, face_down=True)
+
+
+def draw_poker_action(cv):
+    """Draw flop cards, dealer button, center pot, sausage's all-in shove, and ALL IN! burst."""
+    # Flop cards (scary board: A♦ K♣ Q♦).
+    draw_card(cv, 434, 682, 54, 76, -8, rank="A", suit="diamond")
+    draw_card(cv, 502, 676, 54, 76, 2, rank="K", suit="club")
+    draw_card(cv, 570, 684, 54, 76, 10, rank="Q", suit="diamond")
+
+    # Dealer button ('D') near pickle/cheese.
+    cv.circle(292, 654, 18, (245, 242, 232), outline=OUTLINE, stroke=4)
+    draw_bitmap_text(cv, "D", 285, 646, scale=2.2, color=OUTLINE, spacing=1)
+
+    # Center pot chips.
+    red_gold = [((215, 46, 54), (255, 232, 120)), ((36, 98, 205), (245, 245, 250))]
+    blue_white = [((36, 98, 205), (245, 245, 250)), ((240, 182, 42), (255, 248, 220))]
+    gold_red = [((242, 186, 44), (255, 250, 225)), ((215, 46, 54), (255, 250, 225))]
+
+    draw_chip_stack(cv, 462, 804, 4, red_gold, radius=23)
+    draw_chip_stack(cv, 520, 816, 5, blue_white, radius=23)
+    # Loose bottle-cap ante on the felt!
+    cv.ellipse(396, 782, 15, 7, (224, 172, 42), outline=OUTLINE, stroke=3)
+
+    # Sausage's towering ALL-IN chip shove!
+    draw_chip_stack(cv, 622, 768, 8, gold_red, radius=25)
+    draw_chip_stack(cv, 682, 788, 10, red_gold, radius=25)
+    draw_chip_stack(cv, 640, 828, 6, blue_white, radius=25)
+    # Two loose chips tumbling forward from the shove.
+    cv.ellipse(578, 796, 18, 9, (242, 186, 44), outline=OUTLINE, stroke=3.5, angle_deg=-15)
+    cv.ellipse(592, 832, 18, 9, (215, 46, 54), outline=OUTLINE, stroke=3.5, angle_deg=12)
+
+    # Crisp motion swoosh lines.
+    cv.polyline([(740, 738), (696, 728)], 5, (255, 242, 165))
+    cv.polyline([(752, 760), (706, 750)], 5, (255, 242, 165))
+    cv.polyline([(732, 818), (692, 810)], 4.5, (255, 242, 165))
+
+    # Bold comic "ALL IN!" speech bubble above sausage.
+    bx, by, bw, bh = 696, 226, 246, 84
+    cv.polygon([(776, 304), (812, 304), (792, 348)], (255, 222, 62), outline=OUTLINE, stroke=6)
+    cv.round_rect(bx, by, bw, bh, 20, (255, 222, 62), outline=OUTLINE, stroke=7)
+    cv.round_rect(bx + 8, by + 6, bw - 16, 10, 5, (255, 246, 155), alpha=0.75)
+    draw_bitmap_text(cv, "ALL IN!", bx + 26, by + 24, scale=5.2, color=(205, 28, 38), shadow=OUTLINE, spacing=1)
 
 
 def main():
-    os.makedirs("/output", exist_ok=True)
-    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+    cv = Canvas(W, H)
+    draw_fridge_background(cv)
+    draw_clock_3am(cv)
+    draw_poker_table(cv)
 
-    draw_fridge_interior(canvas)
-    draw_top_shelf_gags(canvas)
-    draw_poker_scene(canvas)
-    draw_crisper_drawer(canvas)
+    draw_cheese(cv)
+    draw_egg(cv)
+    draw_pickle(cv)
+    draw_sausage(cv)
+    draw_poker_action(cv)
 
-    # Final 3 a.m. deep blue corner vignette
-    canvas.alpha_composite(make_vignette((W, H), strength=105, color=(8, 14, 34)))
+    cv.vignette(strength=0.38)
 
-    # Downscale 2048x2048 -> 1024x1024 with LANCZOS for crisp antialiasing
-    final_img = canvas.convert("RGB").resize((OUT_W, OUT_H), Image.Resampling.LANCZOS)
-    out_path = "/output/entry.png"
-    final_img.save(out_path, format="PNG", optimize=True)
+    write_png(OUT_PATH, W, H, cv.buf)
+    size = os.path.getsize(OUT_PATH)
+    print(f"Wrote {OUT_PATH} ({W}x{H}, {size} bytes)")
 
 
 if __name__ == "__main__":
